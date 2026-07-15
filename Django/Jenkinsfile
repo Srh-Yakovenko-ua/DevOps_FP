@@ -23,6 +23,11 @@ pipeline {
     kubernetes {
       // jnlp is injected automatically; we add the two build containers. The
       // agent SA is IRSA-annotated so Kaniko can push to ECR with no secrets.
+      //
+      // serviceAccountName is the one value here that is NOT injected by JCasC:
+      // Jenkins reads this file straight from Git, so Terraform never renders
+      // it. It must stay in step with the jenkins module's
+      // agent_service_account_name variable (both default to jenkins-agent).
       yaml '''
 apiVersion: v1
 kind: Pod
@@ -78,7 +83,17 @@ spec:
     stage('Prepare') {
       steps {
         container('tools') {
-          sh 'apk add --no-cache git >/dev/null'
+          // `checkout scm` above ran in the auto-injected jnlp container, which
+          // is uid 1000, so the workspace is owned by 1000. This container is
+          // alpine running as root. Since 2.35.2 git refuses to touch a repo
+          // owned by a different user ("detected dubious ownership") and every
+          // git call below would abort with exit 128. Declaring the workspace
+          // safe is the fix; we cannot simply run this container as 1000
+          // because the kaniko container in the same pod needs root.
+          sh '''
+            apk add --no-cache git >/dev/null
+            git config --global --add safe.directory "${WORKSPACE}"
+          '''
           script {
             // Immutable, traceable tag: <8-char sha>-<build number>.
             env.GIT_SHA   = sh(returnStdout: true, script: 'git rev-parse --short=8 HEAD').trim()
@@ -115,7 +130,14 @@ spec:
       when { expression { env.SKIP_CI != 'true' } }
       steps {
         container('tools') {
-          sh 'apk add --no-cache git yq openssh >/dev/null'
+          // Same container as Prepare (the agent pod lives for the whole run),
+          // so both the packages and the safe.directory exception are already
+          // in place. Repeating them is idempotent and keeps the stage readable
+          // on its own.
+          sh '''
+            apk add --no-cache git yq openssh >/dev/null
+            git config --global --add safe.directory "${WORKSPACE}"
+          '''
           withCredentials([usernamePassword(
             credentialsId: env.GIT_CREDENTIALS_ID,
             usernameVariable: 'GIT_USER',

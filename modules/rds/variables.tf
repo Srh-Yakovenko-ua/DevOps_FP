@@ -148,18 +148,20 @@ variable "parameter_group_family" {
   default     = null
 }
 
+# Null means "use the defaults for whichever engine is selected" - see
+# local.default_parameters in shared.tf. A parameter group only accepts names
+# its engine actually has, so a single hardcoded default list cannot serve both:
+# handing PostgreSQL's log_statement to MySQL fails the apply outright with
+# "InvalidParameterValue: Could not find parameter with name: log_statement".
+# Pass a list to take full control; pass [] for an empty parameter group.
 variable "parameters" {
-  description = "Parameters written into the parameter group. Defaults are the PostgreSQL basics from the task. Static parameters (like max_connections) must use apply_method = \"pending-reboot\"."
+  description = "Parameters written into the parameter group. Null picks a sensible per-engine default. Static parameters (like max_connections) need apply_method = \"pending-reboot\"."
   type = list(object({
     name         = string
     value        = string
     apply_method = optional(string, "immediate")
   }))
-  default = [
-    { name = "max_connections", value = "200", apply_method = "pending-reboot" },
-    { name = "log_statement", value = "all" },
-    { name = "work_mem", value = "8192" }, # kB, i.e. 8 MB
-  ]
+  default = null
 }
 
 # =====================================================================

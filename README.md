@@ -148,8 +148,10 @@ flowchart TB
 | Tool | Why | Check |
 |------|-----|-------|
 | Terraform ≥ 1.5 | builds everything | `terraform version` |
-| AWS CLI v2 | credentials + `kubeconfig` + the state bucket name | `aws sts get-caller-identity` |
+| AWS CLI v2 | credentials + `kubeconfig` + resolving the state bucket name | `aws sts get-caller-identity` |
 | kubectl | inspecting the cluster | `kubectl version --client` |
+| make | every command below is a make target | `make --version` |
+| git | cloning, and the pipeline pushes here | `git --version` |
 | helm | linting the charts locally (optional) | `helm version` |
 | docker | seeding the first image (optional) | `docker --version` |
 
@@ -213,8 +215,8 @@ make kubeconfig      # aws eks update-kubeconfig --name devops-fp-eks --region u
 
 Argo CD syncs immediately, but ECR is empty until Jenkins has built something,
 so the first pods sit in `ImagePullBackOff`. Either run the Jenkins job once
-(`make jenkins-forward`, open the `dealsbe` job, **Build Now**) or push a seed
-image yourself:
+(`make jenkins-forward`, open the `dealsbe-cicd` job, **Build Now**) or push a
+seed image yourself:
 
 ```bash
 make seed-image      # builds Django/ and pushes :latest to your ECR
@@ -411,6 +413,12 @@ Details worth knowing:
   otherwise trigger the next poll, which would build, which would commit… The
   `Prepare` stage reads the last commit message and skips the build if it finds
   the marker.
+  *Known limitation:* the guard looks only at the branch tip. If you push while
+  a build is pushing its bump and the bump lands last, the next poll sees the
+  `[skip ci]` tip and skips — your commit waits for the next push rather than
+  building immediately. It is not lost (the following build includes it), but it
+  is the price of `pollSCM`. A GitHub webhook with a path filter is the
+  production answer.
 * **Tags are immutable and traceable**: `<8-char-sha>-<build-number>`. Argo CD
   needs the tag to actually change to detect drift, which is why `:latest` alone
   would not work.
@@ -502,15 +510,20 @@ make db-only-destroy
 
 ### How the app reaches it
 
-`app.tf` creates the `dealsbe` namespace and writes a Secret into it from the
-module's outputs (endpoint, port, database, user, password) plus a generated
-Django `SECRET_KEY`. Argo CD then sets two Helm parameters at sync time —
-`config.USE_SQLITE=0` and `database.existingSecret=dealsbe-db` — and the chart
-mounts the Secret with `envFrom`, **after** the ConfigMap, so its keys win.
+`app.tf` creates the `dealsbe` namespace and writes a `dealsbe-app` Secret into
+it from the module's outputs (endpoint, port, database, user, password) plus a
+generated Django `SECRET_KEY`. Argo CD then sets two Helm parameters at sync
+time — `config.USE_SQLITE=0` and `database.existingSecret=dealsbe-app` — and the
+chart mounts the Secret with `envFrom`, **after** the ConfigMap, so its keys win.
 
 The chart keeps working standalone: leave `database.existingSecret` empty and
 the app falls back to its built-in SQLite, so `helm install` needs no database
-at all. Set `app_use_rds = false` to deploy that way on purpose.
+at all. Set `app_use_rds = false` to deploy that way on purpose — the Secret is
+still created and still carries a generated `SECRET_KEY`, it just holds no
+`POSTGRES_*` keys. That matters: the app is published through a public load
+balancer either way, and without the Secret it would fall back to the insecure
+placeholder key committed in `settings.py`, which anyone reading this repo could
+use to forge session cookies.
 
 ## Local development
 
@@ -532,26 +545,49 @@ Only **`git_repo_url` is required**. Everything below has a working default.
 
 | Variable | Default | What it does |
 |----------|---------|--------------|
+| Variable | Default | What it does |
+|----------|---------|--------------|
 | `git_repo_url` | *(required)* | Repo Jenkins pushes to and Argo CD tracks |
-| `gitops_branch` | `final-project` | Branch the loop follows |
+| `gitops_branch` | `main` | Branch the loop follows. **Must be the branch that holds the code** — `terraform.tfvars.example` sets it to `final-project`, this submission's branch |
 | `repo_path_prefix` | `""` | Subdirectory of the project in the repo (empty = repo root) |
 | `github_username` / `github_token` | `""` | PAT the pipeline pushes with (`TF_VAR_github_token`) |
-| `aws_region` | `us-west-2` | Region for everything |
-| `project` | `devops-fp` | Name prefix for every resource |
 | `kubernetes_version` | `1.34` | Keep it in EKS **standard** support — extended support bills extra |
 | `node_min_size` / `node_max_size` | `2` / `4` | Node group range = the Cluster Autoscaler's range |
 | `enable_cluster_autoscaler` | `true` | Node-level autoscaling |
-| `cluster_autoscaler_image_tag` | `v1.34.4` | Match the minor to `kubernetes_version` |
+| `cluster_autoscaler_image_tag` | `null` | Null derives the tag from `kubernetes_version`, so the two cannot drift |
 | `app_use_rds` | `true` | Point the app at RDS (false = its built-in SQLite) |
 | `app_django_secret_key` | `""` | Empty = generated |
+| `app_secret_name` | `dealsbe-app` | Secret holding the SECRET_KEY and the DB credentials |
 | `db_use_aurora` | `false` | `true` builds an Aurora cluster instead |
 | `db_engine` / `db_engine_version` | `postgres` / `16` | `mysql` / `8.0` also supported |
 | `db_instance_class` | `null` | Null = `db.t3.micro` (RDS) / `db.t3.medium` (Aurora) |
+| `db_parameters` | `null` | Null = parameters matching `db_engine` (the two engines share no parameter names) |
 | `db_multi_az` | `false` | Plain RDS: standby in a second AZ |
 | `grafana_service_type` | `ClusterIP` | `LoadBalancer` gives Grafana a public URL |
 | `grafana_admin_password` | `""` | Empty = chart generates one |
 | `prometheus_retention` | `7d` | How long metrics are kept |
 | `jenkins_service_type` / `argocd_service_type` | `LoadBalancer` | `ClusterIP` to keep them private |
+
+**Region and project name are set on the make command line, not in
+`terraform.tfvars`:**
+
+```bash
+make bootstrap REGION=eu-central-1 PROJECT=my-stack
+```
+
+The Makefile has to know both *before* Terraform runs — it builds the state
+bucket name (`<project>-tfstate-<account-id>`) into the `-backend-config` flags,
+and it cannot look that up from the state it is about to create. So it passes
+them with `-var`, which outranks a tfvars file; setting `project` or
+`aws_region` in `terraform.tfvars` would be silently ignored. Every later
+command needs the same override, since they all have to agree on the bucket.
+
+**Namespaces live in two places.** `variables.tf` tells Terraform where to
+install things; the Makefile's `JENKINS_NS`/`ARGOCD_NS`/`MONITORING_NS`/`APP_NS`
+tell `kubectl` where to look. Terraform does not read the Makefile and the
+Makefile does not read the state, so change a namespace in one and you must
+change it in the other — or override per call (`make status MONITORING_NS=obs`).
+Nothing errors on a mismatch; `kubectl` just says "No resources found".
 
 Full list with types and descriptions: `variables.tf` (root) and each module's
 `variables.tf`.

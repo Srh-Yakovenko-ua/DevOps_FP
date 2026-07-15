@@ -89,6 +89,9 @@ module "rds" {
   multi_az              = var.db_multi_az
   aurora_instance_count = var.db_aurora_instance_count
 
+  # Null lets the module choose parameters that match the engine.
+  parameters = var.db_parameters
+
   # Network: private subnets of the shared VPC, reachable only from inside it.
   vpc_id              = module.vpc.vpc_id
   subnet_ids          = module.vpc.private_subnet_ids
@@ -168,7 +171,7 @@ module "argo_cd" {
   github_username = var.github_username
   github_token    = var.github_token
 
-  depends_on = [module.eks, kubernetes_secret.app_db]
+  depends_on = [module.eks, kubernetes_secret.app]
 }
 
 # ---------------------------------------------------------------------------

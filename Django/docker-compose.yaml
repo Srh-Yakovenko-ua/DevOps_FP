@@ -6,7 +6,7 @@
 #   docker compose down -v         -> stop and drop the database volume
 #
 # In the cluster the very same variables come from the ConfigMap (non-secret)
-# and the dealsbe-db Secret that Terraform fills in from the rds module outputs.
+# and the dealsbe-app Secret that Terraform fills in from the rds module outputs.
 
 services:
   db:

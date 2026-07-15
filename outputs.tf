@@ -113,9 +113,9 @@ output "app_namespace" {
   value       = var.app_namespace
 }
 
-output "app_database_secret" {
-  description = "Kubernetes Secret carrying the app's database credentials (null when app_use_rds is false)"
-  value       = var.app_use_rds ? one(kubernetes_secret.app_db[*].metadata[0].name) : null
+output "app_secret_name" {
+  description = "Kubernetes Secret carrying the app's Django SECRET_KEY and, when app_use_rds is on, its database credentials"
+  value       = kubernetes_secret.app.metadata[0].name
 }
 
 output "app_uses_rds" {

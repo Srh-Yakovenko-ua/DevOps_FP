@@ -105,10 +105,16 @@ alertmanager:
 # kube-state-metrics turns Kubernetes objects into metrics (deployment
 # replicas, HPA state, pod restarts); node-exporter reports node CPU, memory
 # and disk. Both feed the default dashboards and the Dealsbe one.
-kube-state-metrics:
+#
+# The gate keys are kubeStateMetrics.enabled / nodeExporter.enabled - the parent
+# chart's `condition:` for each subchart. The tempting `kube-state-metrics:` /
+# `prometheus-node-exporter:` blocks are the SUBCHARTS' own value namespaces:
+# setting `enabled: false` there is passed down into the subchart, which ignores
+# it, and the component renders anyway.
+kubeStateMetrics:
   enabled: true
 
-prometheus-node-exporter:
+nodeExporter:
   enabled: true
 
 # ---------------------------------------------------------------------------

@@ -18,14 +18,19 @@ locals {
   } : {}
 }
 
-# Public subnets, one per availability zone. Instances launched here get a
-# public IP automatically. The kubernetes.io/role/elb tag lets EKS place
+# Public subnets, spread over the availability zones. Instances launched here
+# get a public IP automatically. The kubernetes.io/role/elb tag lets EKS place
 # internet facing load balancers in these subnets.
+#
+# The AZ index wraps with a modulo rather than assuming one subnet per zone:
+# regions differ in how many zones they have (us-west-1 has two), and without
+# the wrap the default three subnets would index past the end of the list.
+# Wrapping simply puts two subnets in one zone, which is valid.
 resource "aws_subnet" "public" {
   count                   = length(var.public_subnets)
   vpc_id                  = aws_vpc.this.id
   cidr_block              = var.public_subnets[count.index]
-  availability_zone       = var.availability_zones[count.index]
+  availability_zone       = var.availability_zones[count.index % length(var.availability_zones)]
   map_public_ip_on_launch = true
 
   tags = merge(local.cluster_tag, {
@@ -35,13 +40,14 @@ resource "aws_subnet" "public" {
   })
 }
 
-# Private subnets, one per availability zone. The kubernetes.io/role/internal-elb
-# tag lets EKS place internal load balancers and worker nodes here.
+# Private subnets, spread over the availability zones the same way. The
+# kubernetes.io/role/internal-elb tag lets EKS place internal load balancers
+# and worker nodes here.
 resource "aws_subnet" "private" {
   count             = length(var.private_subnets)
   vpc_id            = aws_vpc.this.id
   cidr_block        = var.private_subnets[count.index]
-  availability_zone = var.availability_zones[count.index]
+  availability_zone = var.availability_zones[count.index % length(var.availability_zones)]
 
   tags = merge(local.cluster_tag, {
     Name                              = "${var.vpc_name}-private-${count.index + 1}"

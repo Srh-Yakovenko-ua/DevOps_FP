@@ -56,22 +56,15 @@ controller:
         jenkins:
           systemMessage: "Dealsbe CI/CD - Jenkins configured as code (Terraform + JCasC). Build -> ECR -> Git bump -> Argo CD."
 
-      # Kubernetes cloud: where the pipeline's ephemeral build agents are launched.
-      # The controller reaches the Kubernetes API in-cluster (empty serverUrl uses
-      # the mounted service account), and agents call back over the jenkins-agent
-      # service on port 50000.
-      kubernetes-cloud: |
-        jenkins:
-          clouds:
-            - kubernetes:
-                name: "kubernetes"
-                serverUrl: ""
-                namespace: "${namespace}"
-                jenkinsUrl: "http://jenkins.${namespace}.svc.cluster.local:8080"
-                jenkinsTunnel: "jenkins-agent.${namespace}.svc.cluster.local:50000"
-                connectTimeout: 5
-                readTimeout: 15
-                containerCapStr: "10"
+      # NOTE: there is deliberately no "kubernetes cloud" config script here.
+      # `defaultConfig: true` above plus `agent.enabled: true` below already make
+      # the chart emit a complete kubernetes cloud - it derives jenkinsUrl and
+      # jenkinsTunnel from the release name and namespace, and ships the default
+      # pod template and pod labels with it. Declaring a second one would not
+      # override it: JCasC merges every config script and concatenates list
+      # nodes, so jenkins.clouds would end up with two entries both named
+      # "kubernetes", the chart's would win (files load alphabetically), and the
+      # hand-written one would sit there dead while looking authoritative.
 
       # GitHub credential used by the pipeline to push the values bump.
       github-credentials: |

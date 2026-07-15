@@ -147,10 +147,11 @@ resource "helm_release" "cluster_autoscaler" {
   namespace  = "kube-system"
 
   # The autoscaler is versioned in lockstep with Kubernetes: run the release
-  # that matches the control plane's minor version.
+  # that matches the control plane's minor version. Derived from
+  # kubernetes_version unless explicitly pinned - see locals.tf.
   set {
     name  = "image.tag"
-    value = var.cluster_autoscaler_image_tag
+    value = local.cluster_autoscaler_image_tag
   }
 
   set {

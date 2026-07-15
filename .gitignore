@@ -42,3 +42,8 @@ charts/**/charts/
 
 # Local kubeconfig copies
 kubeconfig
+
+# backend.tf while `make backend` / `make destroy` / `make db-only` hold it
+# aside to run on local state. Present only mid-command; if you ever see it
+# left behind, a make target died and you should rename it back.
+.backend.tf.disabled

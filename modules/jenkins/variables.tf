@@ -35,8 +35,14 @@ variable "persistence_size" {
   default     = "8Gi"
 }
 
+# COUPLED TO Django/Jenkinsfile. The pipeline's pod template names this
+# ServiceAccount literally (`serviceAccountName: jenkins-agent`), and Jenkins
+# reads that file from Git at build time - Terraform never renders it, so it
+# cannot substitute the value. Changing this alone annotates a new, unused SA
+# with the ECR role while the build pods keep requesting the old name, and
+# Kaniko then fails its push with a 403. Change both files or neither.
 variable "agent_service_account_name" {
-  description = "Name of the Kubernetes ServiceAccount the build agents run under (IRSA enabled for ECR push)"
+  description = "ServiceAccount the build agents run under, IRSA-enabled for ECR push. Must match serviceAccountName in Django/Jenkinsfile."
   type        = string
   default     = "jenkins-agent"
 }
@@ -97,7 +103,7 @@ variable "gitops_branch" {
 variable "jenkinsfile_path" {
   description = "Path of the Jenkinsfile inside the repo (scriptPath for the seed job)"
   type        = string
-  default     = "Jenkinsfile"
+  default     = "Django/Jenkinsfile"
 }
 
 variable "values_path" {
@@ -107,9 +113,9 @@ variable "values_path" {
 }
 
 variable "app_context_path" {
-  description = "Path of the Docker build context (the Django app) relative to repo root"
+  description = "Path of the Docker build context (the folder holding the Dockerfile) relative to the repo root"
   type        = string
-  default     = "app"
+  default     = "Django"
 }
 
 # ---------------------------------------------------------------------------

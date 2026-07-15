@@ -23,9 +23,17 @@ variable "private_subnets" {
   type        = list(string)
 }
 
+# Subnets are assigned to these zones round-robin, so there may be fewer zones
+# than subnets. Two is the floor: both an EKS control plane and an RDS subnet
+# group refuse to be created in a single availability zone.
 variable "availability_zones" {
-  description = "List of availability zones for the subnets"
+  description = "Availability zones the subnets are spread across, round-robin. At least two."
   type        = list(string)
+
+  validation {
+    condition     = length(var.availability_zones) >= 2
+    error_message = "At least two availability zones are required (EKS and the RDS subnet group both refuse a single zone)."
+  }
 }
 
 # Name of the EKS cluster that shares this VPC. When set, the subnets are

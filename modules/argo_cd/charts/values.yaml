@@ -18,7 +18,7 @@ imageRepository: ""
 # Extra Helm parameters Argo CD passes to the django-app chart at sync time.
 # Terraform fills these in to point the app at the RDS database:
 #   - name: config.USE_SQLITE       value: "0"
-#   - name: database.existingSecret value: "dealsbe-db"
+#   - name: database.existingSecret value: "dealsbe-app"
 # Only names/flags belong here - they are visible in the Application manifest,
 # so credentials go in the Secret those names refer to, never in this list.
 helmParameters: []

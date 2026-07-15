@@ -14,24 +14,72 @@
 # CI/CD inputs (git_repo_url, github_username, github_token, ...) come from a
 # terraform.tfvars file (copy terraform.tfvars.example) or TF_VAR_* env vars.
 
-# Override on the command line, for example: make apply REGION=eu-central-1
+# ---------------------------------------------------------------------------
+# Knobs
+# ---------------------------------------------------------------------------
+# PROJECT and REGION are owned by the MAKEFILE, not by terraform.tfvars, and
+# they are passed to Terraform with -var (which outranks a tfvars file). That is
+# deliberate: the Makefile has to know both before Terraform ever runs, because
+# it builds the -backend-config flags from them, and the state bucket cannot be
+# looked up from the state it is about to hold. Setting `project` or
+# `aws_region` in terraform.tfvars while going through make would be silently
+# ignored, so override them here instead:
+#
+#   make bootstrap REGION=eu-central-1 PROJECT=my-stack
+#
+# (Every later command needs the same override - they must agree on the bucket.)
 PROJECT   ?= devops-fp
 REGION    ?= us-west-2
 CLUSTER   ?= $(PROJECT)-eks
-RELEASE   ?= dealsbe
-CHART     ?= charts/django-app
+LOCK_TABLE ?= terraform-locks
 
-# Namespaces
+# Namespaces and release-derived names.
+#
+# These MIRROR the defaults in variables.tf (jenkins_namespace, argocd_namespace,
+# monitoring_namespace, app_namespace) and the Helm release names the modules
+# use. Terraform does not read the Makefile and the Makefile does not read the
+# state, so if you change a namespace in terraform.tfvars, change it here too -
+# or override per call: `make status MONITORING_NS=obs`. Nothing errors on a
+# mismatch; kubectl just reports "No resources found", so it is worth knowing.
 JENKINS_NS    ?= jenkins
 ARGOCD_NS     ?= argocd
 MONITORING_NS ?= monitoring
 APP_NS        ?= dealsbe
 APP           ?= dealsbe
+JENKINS_RELEASE    ?= jenkins
+MONITORING_RELEASE ?= monitoring
 
-# The state bucket name is unique per account. The account id is resolved at
-# recipe run time because it needs live AWS credentials.
-BACKEND_CONFIG = -backend-config="bucket=$(PROJECT)-tfstate-$$(aws sts get-caller-identity --query Account --output text)" -backend-config="region=$(REGION)"
-TF_VARS        = -var="aws_region=$(REGION)" -var="project=$(PROJECT)"
+# The state bucket name is unique per account, so the account id is resolved at
+# recipe run time (it needs live AWS credentials). backend.tf is a partial
+# config; every account-specific value is supplied here.
+BACKEND_CONFIG = -backend-config="bucket=$(PROJECT)-tfstate-$$(aws sts get-caller-identity --query Account --output text)" \
+                 -backend-config="key=$(PROJECT)/terraform.tfstate" \
+                 -backend-config="region=$(REGION)" \
+                 -backend-config="dynamodb_table=$(LOCK_TABLE)"
+TF_VARS        = -var="aws_region=$(REGION)" -var="project=$(PROJECT)" -var="lock_table_name=$(LOCK_TABLE)"
+
+# ---------------------------------------------------------------------------
+# Running on local state (the backend bootstrap/teardown chicken-and-egg)
+# ---------------------------------------------------------------------------
+# Terraform configures its backend BEFORE it evaluates anything else, so a
+# configuration that declares `backend "s3"` cannot be the thing that creates
+# that bucket: `terraform apply` refuses to run until a backend it has never
+# seen is initialized.
+#
+# `terraform init -backend=false` is NOT the way out, however much it looks like
+# it. It skips backend initialization, and the next apply still stops with
+# "Backend initialization required, please run terraform init". And once a
+# backend HAS been initialized, -backend=false silently keeps using it - which
+# is worse, because a teardown would then destroy the bucket it is writing its
+# own state to.
+#
+# So for the phases that must genuinely run on local state (creating the backend,
+# destroying it, and the db-only path) we take the backend block out of play.
+# Terraform only reads files ending in .tf, so renaming backend.tf is enough and
+# needs no duplicate configuration. It is always renamed back, including when the
+# command in between fails.
+BACKEND_TF          = backend.tf
+BACKEND_TF_DISABLED = .backend.tf.disabled
 
 .DEFAULT_GOAL := help
 .PHONY: help fmt validate lint init backend infra platform bootstrap plan apply destroy clean \
@@ -64,9 +112,16 @@ init: ## Initialize Terraform against the remote backend
 	terraform init $(BACKEND_CONFIG)
 
 backend: ## Phase 1 (first run only): create the S3/DynamoDB backend and migrate state into it
-	terraform init -backend=false
-	terraform apply -target=module.s3_backend -auto-approve $(TF_VARS)
-	terraform init -migrate-state -force-copy $(BACKEND_CONFIG)
+	@echo ">> Creating the state backend on local state (backend.tf held aside)..."
+	@mv $(BACKEND_TF) $(BACKEND_TF_DISABLED)
+	@set +e; \
+	  terraform init -input=false && \
+	  terraform apply -target=module.s3_backend -auto-approve -input=false $(TF_VARS); \
+	  rc=$$?; \
+	  mv $(BACKEND_TF_DISABLED) $(BACKEND_TF); \
+	  exit $$rc
+	@echo ">> Backend created. Migrating the local state into S3..."
+	terraform init -migrate-state -force-copy -input=false $(BACKEND_CONFIG)
 
 infra: ## Phase 2: create the network + registry + cluster + database (VPC, ECR, EKS, RDS)
 	terraform apply -auto-approve $(TF_VARS) \
@@ -97,11 +152,22 @@ DB_ONLY_VARS = $(TF_VARS) -var="git_repo_url=https://example.com/placeholder.git
 	$(if $(DB_AURORA),-var="db_use_aurora=$(DB_AURORA)")
 
 db-only: ## Apply ONLY the VPC + rds module against a local state (no EKS/CI/CD)
-	terraform init -backend=false
-	terraform apply $(DB_ONLY_VARS) -target=module.vpc -target=module.rds
+	@mv $(BACKEND_TF) $(BACKEND_TF_DISABLED)
+	@set +e; \
+	  terraform init -input=false && \
+	  terraform apply $(DB_ONLY_VARS) -target=module.vpc -target=module.rds; \
+	  rc=$$?; \
+	  mv $(BACKEND_TF_DISABLED) $(BACKEND_TF); \
+	  exit $$rc
 
 db-only-destroy: ## Destroy the db-only stack (local state)
-	terraform destroy $(DB_ONLY_VARS) -target=module.rds -target=module.vpc
+	@mv $(BACKEND_TF) $(BACKEND_TF_DISABLED)
+	@set +e; \
+	  terraform init -input=false && \
+	  terraform destroy $(DB_ONLY_VARS) -target=module.rds -target=module.vpc; \
+	  rc=$$?; \
+	  mv $(BACKEND_TF_DISABLED) $(BACKEND_TF); \
+	  exit $$rc
 
 db-endpoint: ## Print the database endpoint and port
 	@echo "$$(terraform output -raw db_endpoint):$$(terraform output -raw db_port)"
@@ -127,13 +193,13 @@ seed-image: ## Build & push the initial :latest image so Argo CD has something t
 # The *-forward targets are the access path the assignment documents. They work
 # whatever the Service type is, and need no public load balancer.
 jenkins-forward: ## Jenkins on http://localhost:8080
-	kubectl port-forward svc/jenkins 8080:8080 -n $(JENKINS_NS)
+	kubectl port-forward svc/$(JENKINS_RELEASE) 8080:8080 -n $(JENKINS_NS)
 
 jenkins-url: ## Print the Jenkins LoadBalancer URL (if service type is LoadBalancer)
-	@echo "http://$$(kubectl -n $(JENKINS_NS) get svc jenkins -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')/"
+	@echo "http://$$(kubectl -n $(JENKINS_NS) get svc $(JENKINS_RELEASE) -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')/"
 
 jenkins-password: ## Print the Jenkins admin password
-	@kubectl -n $(JENKINS_NS) get secret jenkins -o jsonpath='{.data.jenkins-admin-password}' | base64 -d; echo
+	@kubectl -n $(JENKINS_NS) get secret $(JENKINS_RELEASE) -o jsonpath='{.data.jenkins-admin-password}' | base64 -d; echo
 
 argocd-forward: ## Argo CD on http://localhost:8081  (http, not https: the server runs in insecure mode behind the LB)
 	kubectl port-forward svc/argocd-server 8081:443 -n $(ARGOCD_NS)
@@ -154,7 +220,7 @@ grafana-password: ## Print the Grafana admin password
 	@kubectl -n $(MONITORING_NS) get secret grafana -o jsonpath='{.data.admin-password}' | base64 -d; echo
 
 prometheus-forward: ## Prometheus UI on http://localhost:9090
-	kubectl port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090 -n $(MONITORING_NS)
+	kubectl port-forward svc/$(MONITORING_RELEASE)-kube-prometheus-prometheus 9090:9090 -n $(MONITORING_NS)
 
 app-url: ## Print the Dealsbe app URL (once Argo CD has synced it)
 	@echo "http://$$(kubectl -n $(APP_NS) get svc $(APP) -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')/"
@@ -187,7 +253,7 @@ destroy: ## Destroy everything safely (prunes the app LB, then infra, then the b
 	terraform destroy -auto-approve $(TF_VARS) \
 		-target=module.jenkins -target=module.argo_cd -target=module.monitoring \
 		-target=helm_release.metrics_server -target=helm_release.cluster_autoscaler \
-		-target=kubernetes_secret.app_db -target=kubernetes_namespace.app \
+		-target=kubernetes_secret.app -target=kubernetes_namespace.app \
 		-target=kubernetes_storage_class.gp3 \
 		-target=module.eks -target=module.rds -target=module.vpc -target=module.ecr
 	@echo ">> 3/3 Destroying the S3/DynamoDB backend (state moved local first)..."

@@ -106,10 +106,14 @@ variable "git_repo_url" {
   type        = string
 }
 
+# "main" is the neutral default so a fork works unedited. This submission runs on
+# the final-project branch, which terraform.tfvars.example sets explicitly -
+# whatever branch holds the code is the branch Argo CD must track, so if you fork
+# to a different one, say so there.
 variable "gitops_branch" {
-  description = "Branch the pipeline pushes to and Argo CD syncs from"
+  description = "Branch the pipeline pushes to and Argo CD syncs from. Must be the branch that actually holds this code."
   type        = string
-  default     = "final-project"
+  default     = "main"
 }
 
 # Path of THIS project inside the repo. This project is submitted with its files
@@ -278,12 +282,15 @@ variable "cluster_autoscaler_chart_version" {
   default     = "9.58.0"
 }
 
-# The Cluster Autoscaler tracks Kubernetes minor-for-minor: run v1.34.x on a
-# 1.34 cluster. Bump this together with kubernetes_version.
+# The Cluster Autoscaler tracks Kubernetes minor-for-minor: a 1.34 cluster wants
+# a v1.34.x autoscaler. Leave this null and locals.tf derives the right tag from
+# kubernetes_version, so the two can never drift apart by accident. Set it only
+# to pin a specific patch, or to cover a Kubernetes version newer than the table
+# in locals.tf.
 variable "cluster_autoscaler_image_tag" {
-  description = "Cluster Autoscaler image tag. Match its minor version to kubernetes_version (v1.34.x for a 1.34 cluster)."
+  description = "Cluster Autoscaler image tag. Null derives it from kubernetes_version (recommended)."
   type        = string
-  default     = "v1.34.4"
+  default     = null
 }
 
 # ---------------------------------------------------------------------------
@@ -296,9 +303,9 @@ variable "app_use_rds" {
 }
 
 variable "app_secret_name" {
-  description = "Name of the Kubernetes Secret holding the app's database credentials and Django SECRET_KEY"
+  description = "Name of the Kubernetes Secret holding the Django SECRET_KEY and, when app_use_rds is on, the database credentials"
   type        = string
-  default     = "dealsbe-db"
+  default     = "dealsbe-app"
 }
 
 variable "app_django_secret_key" {
@@ -368,6 +375,19 @@ variable "db_multi_az" {
   description = "Plain RDS only: run a standby in a second AZ"
   type        = bool
   default     = false
+}
+
+# Null lets the module pick a list that matches db_engine (PostgreSQL and MySQL
+# have different parameter names, and a parameter group rejects names its engine
+# does not have). Set this only to tune the database yourself.
+variable "db_parameters" {
+  description = "Parameters written into the database's parameter group. Null uses the module's per-engine defaults."
+  type = list(object({
+    name         = string
+    value        = string
+    apply_method = optional(string, "immediate")
+  }))
+  default = null
 }
 
 variable "db_aurora_instance_count" {
