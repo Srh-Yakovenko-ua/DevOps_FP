@@ -1,0 +1,20 @@
+# The build context is this Django/ folder. Patterns are anchored at the
+# context root, so anything living under app/ needs the ** prefix.
+.git
+.gitignore
+.dockerignore
+docker-compose.yaml
+Jenkinsfile
+README.md
+**/__pycache__/
+**/*.py[cod]
+**/*.sqlite3
+**/staticfiles/
+**/media/
+**/.env
+**/.venv/
+**/venv/
+**/env/
+.idea/
+.vscode/
+.DS_Store

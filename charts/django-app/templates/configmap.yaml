@@ -1,0 +1,14 @@
+# ConfigMap holding the application's NON-SECRET environment variables. It is
+# injected into the container with `envFrom` in the Deployment; credentials
+# come from the Secret named by database.existingSecret, injected after this so
+# its keys take precedence.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "django-app.configMapName" . }}
+  labels:
+    {{- include "django-app.labels" . | nindent 4 }}
+data:
+  {{- range $key, $value := .Values.config }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}

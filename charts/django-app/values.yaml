@@ -1,0 +1,125 @@
+# Default values for the django-app chart.
+# Override any of these with --set key=value or -f my-values.yaml.
+
+# Number of pods when the autoscaler is OFF. When autoscaling.enabled is true
+# the HPA owns the replica count and this value is ignored.
+replicaCount: 2
+
+image:
+  # repository: in the GitOps flow Argo CD injects this at sync time
+  # (image.repository Helm parameter = your ECR URL), so you normally do NOT
+  # edit it here. For a manual `helm install` set it to your ECR repo URL:
+  #   terraform output -raw ecr_repository_url
+  # e.g. 123456789012.dkr.ecr.us-west-2.amazonaws.com/devops-fp-ecr
+  repository: REPLACE_WITH_ECR_REPOSITORY_URL
+  # tag: the ONLY field the Jenkins pipeline bumps. Argo CD reconciles the
+  # cluster whenever this changes in Git. Starts at "latest" (the seed image).
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# Optional image pull secrets. Not needed on EKS because the node role has
+# AmazonEC2ContainerRegistryReadOnly, so the kubelet pulls from ECR directly.
+imagePullSecrets: []
+
+# The app is the Dealsbe application. nameOverride brands the Kubernetes
+# resources as "dealsbe" while the chart folder stays charts/django-app.
+nameOverride: "dealsbe"
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# ---------------------------------------------------------------------------
+# ConfigMap: NON-SECRET environment variables, injected with envFrom.
+# ---------------------------------------------------------------------------
+# Anything sensitive (the database password, the Django SECRET_KEY) belongs in
+# the Secret below, not here: a ConfigMap is plain text in Git and readable by
+# anything that can list ConfigMaps in this namespace.
+config:
+  DEBUG: "0"
+  ALLOWED_HOSTS: "*"
+  CSRF_TRUSTED_ORIGINS: "http://localhost,http://127.0.0.1"
+
+  # Database mode. "1" = SQLite: the app is fully self contained and needs no
+  # database at all, so `helm install` works out of the box with no extra setup.
+  #
+  # In this project Argo CD overrides this to "0" at sync time (Terraform sets
+  # the config.USE_SQLITE Helm parameter when app_use_rds is on) and attaches
+  # the Secret below, which carries the RDS connection details.
+  USE_SQLITE: "1"
+
+  # Port only - host, database, user and password all arrive via the Secret.
+  POSTGRES_PORT: "5432"
+
+# ---------------------------------------------------------------------------
+# Database credentials (Secret)
+# ---------------------------------------------------------------------------
+# existingSecret names a Secret that already exists in the release namespace.
+# When set, every key in it is injected as an environment variable AFTER the
+# ConfigMap, so its values win. Terraform creates it (see app.tf) from the rds
+# module outputs with these keys:
+#
+#   POSTGRES_HOST  POSTGRES_PORT  POSTGRES_DB  POSTGRES_USER  POSTGRES_PASSWORD
+#   SECRET_KEY
+#
+# Leave empty and the chart stays fully self-contained on SQLite.
+database:
+  existingSecret: ""
+
+# ---------------------------------------------------------------------------
+# Service: type LoadBalancer so AWS provisions an external load balancer with
+# a public DNS name / IP.
+# ---------------------------------------------------------------------------
+service:
+  type: LoadBalancer
+  port: 80 # port exposed by the load balancer; forwards to the container's http port (containerPort)
+  annotations: {}
+
+# ---------------------------------------------------------------------------
+# Horizontal Pod Autoscaler: scale between 2 and 6 pods, target 70% CPU.
+# Requires metrics-server in the cluster and resource requests below.
+# ---------------------------------------------------------------------------
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+# Resource requests/limits. The CPU *request* is what the HPA percentage is
+# measured against, so it must be set for the autoscaler to work.
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+# Container port gunicorn listens on inside the pod.
+containerPort: 8000
+
+# Liveness/readiness probes hit /healthz/ which never touches the database.
+probes:
+  path: /healthz/
+
+# ---------------------------------------------------------------------------
+# Ingress (BONUS): disabled by default. Enable to expose the app over a custom
+# domain with TLS via cert-manager. Requires an ingress controller (nginx) and
+# cert-manager with a ClusterIssuer installed in the cluster.
+# ---------------------------------------------------------------------------
+ingress:
+  enabled: false
+  className: nginx
+  host: dealsbe.com
+  path: /
+  pathType: Prefix
+  tls: true
+  clusterIssuer: letsencrypt-prod
+  annotations: {}
+
+# Extra pod scheduling controls (optional).
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -1,0 +1,66 @@
+# Copy to terraform.tfvars and fill in. terraform.tfvars is gitignored.
+# Alternatively export these as TF_VAR_* environment variables.
+#
+# Only git_repo_url is REQUIRED. Everything else has a working default, so the
+# project deploys into any AWS account with nothing else changed.
+
+# REQUIRED. The Git repo that holds this project (Django/, charts/, modules/).
+# Jenkins pushes the image-tag bump here; Argo CD tracks it.
+git_repo_url = "https://github.com/Srh-Yakovenko-ua/DevOps_FP.git"
+
+# Branch the pipeline pushes to and Argo CD syncs from. This project is
+# submitted on the final-project branch, so that is what the cluster follows.
+gitops_branch = "final-project"
+
+# Where this project lives inside that repo. The submitted layout puts the
+# project files at the repo ROOT, so leave this empty. Set it (e.g. "app-infra")
+# only if you nest the project in a subdirectory.
+repo_path_prefix = ""
+
+# GitHub credentials the Jenkins pipeline uses to push the values bump.
+# Use a fine-grained PAT / classic token with "repo" (Contents: read/write) scope.
+# Prefer setting the token via the environment: export TF_VAR_github_token=ghp_xxx
+github_username = "Srh-Yakovenko-ua"
+github_token    = "" # set via TF_VAR_github_token, do NOT commit a real token
+
+# Set true only if the Git repo is private (Argo CD then gets a read credential).
+repo_private = false
+
+# --- Optional overrides (sensible defaults already set) ---------------------
+# aws_region             = "us-west-2"
+# project                = "devops-fp"   # prefixes every resource name
+# kubernetes_version     = "1.34"        # keep it in EKS standard support
+# jenkins_admin_password = ""            # empty = chart generates a random one
+# jenkins_service_type   = "LoadBalancer"
+# argocd_service_type    = "LoadBalancer"
+
+# --- Application ------------------------------------------------------------
+# app_use_rds           = true       # false leaves the app on its built-in SQLite
+# app_namespace         = "dealsbe"
+# app_django_secret_key = ""         # empty = Terraform generates a strong one
+
+# --- Monitoring (Prometheus + Grafana) --------------------------------------
+# grafana_service_type    = "ClusterIP"  # "LoadBalancer" gives Grafana a public URL
+# grafana_admin_password  = ""           # empty = chart generates one (make grafana-password)
+# prometheus_retention    = "7d"
+# prometheus_storage_size = "20Gi"
+# grafana_storage_size    = "5Gi"
+
+# --- Autoscaling ------------------------------------------------------------
+# node_min_size                = 2
+# node_max_size                = 4       # the ceiling the Cluster Autoscaler may grow to
+# enable_cluster_autoscaler    = true
+# cluster_autoscaler_image_tag = "v1.34.4"  # match the minor to kubernetes_version
+
+# --- Database (modules/rds) -------------------------------------------------
+# The rds module builds a single RDS instance by default. Flip to Aurora, change
+# engine or size here; the module derives the parameter group family and port.
+# db_use_aurora            = false      # true -> Aurora cluster instead of a single instance
+# db_engine                = "postgres" # or "mysql"
+# db_engine_version        = "16"       # "8.0" for mysql
+# db_instance_class        = null       # null -> db.t3.micro (RDS) / db.t3.medium (Aurora)
+# db_name                  = "dealsbe"
+# db_username              = "dbadmin"
+# db_password              = null       # null -> module generates a random one (db_password output)
+# db_multi_az              = false      # plain RDS: standby in a second AZ
+# db_aurora_instance_count = 1          # Aurora: 1 writer, 2+ adds read replicas

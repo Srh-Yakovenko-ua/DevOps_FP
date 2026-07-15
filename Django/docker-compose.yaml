@@ -1,0 +1,67 @@
+# Local development stack: the same image the cluster runs, against a local
+# PostgreSQL instead of RDS. Everything is env-var driven, so this compose file
+# and the Helm chart configure the identical container.
+#
+#   docker compose up --build      -> http://localhost:8000
+#   docker compose down -v         -> stop and drop the database volume
+#
+# In the cluster the very same variables come from the ConfigMap (non-secret)
+# and the dealsbe-db Secret that Terraform fills in from the rds module outputs.
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: dealsbe_db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-dealsbe}
+      POSTGRES_USER: ${POSTGRES_USER:-dbadmin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-devpassword}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dbadmin} -d ${POSTGRES_DB:-dealsbe}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - appnet
+    restart: unless-stopped
+
+  web:
+    build: .
+    container_name: dealsbe_web
+    environment:
+      DEBUG: ${DEBUG:-1}
+      SECRET_KEY: ${SECRET_KEY:-dev-insecure-secret-key-change-me}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1,0.0.0.0,web,django}
+      # USE_SQLITE=0 sends the app at the db service above, exactly the way the
+      # cluster sends it at RDS.
+      USE_SQLITE: ${USE_SQLITE:-0}
+      POSTGRES_DB: ${POSTGRES_DB:-dealsbe}
+      POSTGRES_USER: ${POSTGRES_USER:-dbadmin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-devpassword}
+      POSTGRES_HOST: ${POSTGRES_HOST:-db}
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz/').status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    networks:
+      appnet:
+        aliases:
+          - django
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+
+networks:
+  appnet:
+    driver: bridge

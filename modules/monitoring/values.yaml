@@ -1,0 +1,134 @@
+# kube-prometheus-stack Helm values, rendered by Terraform (templatefile).
+# Dollar-brace tokens are Terraform variables substituted at apply time, so
+# nothing account-specific is hard-coded here.
+#
+# The chart bundles the whole monitoring stack: the Prometheus Operator,
+# Prometheus itself, Grafana (pre-loaded with the standard Kubernetes
+# dashboards), Alertmanager, kube-state-metrics and node-exporter.
+
+# ---------------------------------------------------------------------------
+# Prometheus
+# ---------------------------------------------------------------------------
+prometheus:
+  prometheusSpec:
+    retention: "${prometheus_retention}"
+
+    # By default the operator only picks up ServiceMonitors that carry this
+    # release's Helm labels. Setting these to false makes Prometheus discover
+    # every ServiceMonitor/PodMonitor/rule in the cluster, so anything added
+    # later is scraped without having to re-label it.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    scrapeConfigSelectorNilUsesHelmValues: false
+
+    # Persist the time-series database on an encrypted gp3 volume so metrics
+    # survive a pod restart or a node roll.
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: "${storage_class}"
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: "${prometheus_storage_size}"
+
+    resources:
+      requests:
+        cpu: 200m
+        memory: 1Gi
+      limits:
+        memory: 2Gi
+
+# ---------------------------------------------------------------------------
+# Grafana
+# ---------------------------------------------------------------------------
+grafana:
+  enabled: true
+
+  # The Service has to be named exactly "grafana" so the documented access
+  # command works verbatim:
+  #   kubectl port-forward svc/grafana 3000:80 -n monitoring
+  # Without this override the chart would name it <release>-grafana.
+  fullnameOverride: grafana
+
+  adminUser: "${grafana_admin_user}"
+  # adminPassword: left to the chart (random) unless Terraform sets it with
+  # set_sensitive - see monitoring.tf.
+
+  service:
+    type: "${grafana_service_type}"
+    port: 80
+
+  persistence:
+    enabled: true
+    type: pvc
+    storageClassName: "${storage_class}"
+    accessModes: ["ReadWriteOnce"]
+    size: "${grafana_storage_size}"
+
+  # Ship the stack's standard Kubernetes dashboards (cluster, nodes, namespaces,
+  # workloads) out of the box.
+  defaultDashboardsEnabled: true
+  defaultDashboardsTimezone: utc
+
+  # The sidecar imports any ConfigMap labelled grafana_dashboard="1" from any
+  # namespace. That is how monitoring.tf ships the Dealsbe dashboard.
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+    datasources:
+      enabled: true
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+# ---------------------------------------------------------------------------
+# Alertmanager
+# ---------------------------------------------------------------------------
+# Receives whatever the stack's bundled alert rules fire (node pressure, pods
+# crash-looping, a Deployment short of replicas, ...).
+alertmanager:
+  enabled: ${alertmanager_enabled}
+
+# ---------------------------------------------------------------------------
+# Exporters
+# ---------------------------------------------------------------------------
+# kube-state-metrics turns Kubernetes objects into metrics (deployment
+# replicas, HPA state, pod restarts); node-exporter reports node CPU, memory
+# and disk. Both feed the default dashboards and the Dealsbe one.
+kube-state-metrics:
+  enabled: true
+
+prometheus-node-exporter:
+  enabled: true
+
+# ---------------------------------------------------------------------------
+# Control-plane scrape targets
+# ---------------------------------------------------------------------------
+# EKS runs the control plane on AWS's side of the fence: the scheduler,
+# controller-manager and etcd have no reachable metrics endpoint, and EKS binds
+# kube-proxy's metrics to localhost. Leaving these enabled produces targets
+# that are permanently down and alerts that never clear, so they are turned off
+# deliberately - this is expected on a managed cluster, not a gap.
+# The API server and CoreDNS ARE scrapable and stay on.
+kubeApiServer:
+  enabled: true
+coreDns:
+  enabled: true
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false

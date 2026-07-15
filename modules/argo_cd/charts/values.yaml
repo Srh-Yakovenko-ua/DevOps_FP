@@ -1,0 +1,34 @@
+# Defaults for the app-of-apps chart. Terraform overrides these with the real
+# repo URL, chart path, target namespace and ECR image repository.
+
+# Argo CD Application
+appName: dealsbe
+project: default
+repoURL: ""
+targetRevision: main
+path: charts/django-app
+
+destinationServer: https://kubernetes.default.svc
+destinationNamespace: dealsbe
+
+# Injected as the chart's image.repository Helm parameter, so the tracked
+# values.yaml only needs to carry image.tag (which Jenkins bumps).
+imageRepository: ""
+
+# Extra Helm parameters Argo CD passes to the django-app chart at sync time.
+# Terraform fills these in to point the app at the RDS database:
+#   - name: config.USE_SQLITE       value: "0"
+#   - name: database.existingSecret value: "dealsbe-db"
+# Only names/flags belong here - they are visible in the Application manifest,
+# so credentials go in the Secret those names refer to, never in this list.
+helmParameters: []
+
+# Enable Argo CD's automated sync (prune + selfHeal).
+autoSync: true
+
+# Optional Git repository credential (only needed for a private repo).
+repository:
+  enabled: false
+  url: ""
+  username: ""
+  password: ""
